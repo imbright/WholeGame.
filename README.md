@@ -1,5 +1,4 @@
-[Uploading Wholegame.html…]()
-# WholeGame.<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh">
 <head>
 <meta charset="UTF-8">
@@ -688,6 +687,22 @@
     .online-lobby-grid{grid-template-columns:1fr}
     .online-cols{grid-template-columns:1fr}
   }
+  .rank-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .rank-head h3{margin:0}
+  .rank-tabs{display:flex;gap:6px}
+  .rank-tab{border:1px solid #e2e8f4;background:#fff;border-radius:999px;padding:5px 12px;font-size:.74rem;font-weight:800;color:#7c8aa0;cursor:pointer;font-family:inherit;transition:all .18s}
+  .rank-tab:hover{background:#f4f7ff}
+  .rank-tab.active{background:#eef2ff;border-color:#c7d2fe;color:#4338ca}
+  .rank-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+  .rank-stats div{background:#fff;border:1px solid #eaeefb;border-radius:14px;padding:10px 6px;text-align:center}
+  .rank-stats b{display:block;font-size:1.15rem;color:#312e81}
+  .rank-stats span{font-size:.68rem;color:#8b96a8;font-weight:700}
+  .rank-sub{margin:10px 0 6px;font-size:.7rem;letter-spacing:.08em;color:#94a3b8;font-weight:800;text-transform:uppercase}
+  .rank-item{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;font-size:.78rem;padding:7px 9px;border-radius:10px;background:#fff;border:1px solid #eef1f8;margin-bottom:6px}
+  .rank-item .ri-left{font-weight:800;color:#1f2937;white-space:nowrap}
+  .rank-item .ri-mid{color:#8b96a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rank-item .ri-right{color:#4338ca;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.72rem}
+  .leader-row.me{color:#4338ca}
 </style>
 </head>
 <body>
@@ -779,7 +794,14 @@
           </button>
         </div>
         <div class="leaderboard">
-          <h3 data-i18n="rankTitle">排行榜</h3>
+          <div class="rank-head">
+            <h3 data-i18n="rankTitle">排行榜</h3>
+            <div class="rank-tabs" id="rankTabs">
+              <button class="rank-tab active" type="button" data-rank="local" data-ot="rankLocal">本机</button>
+              <button class="rank-tab" type="button" data-rank="online" data-ot="rankOnline">联机</button>
+              <button class="rank-tab" type="button" data-rank="cloud" data-ot="rankCloud">在线</button>
+            </div>
+          </div>
           <div class="leaderboard-list" id="leaderboardList"></div>
         </div>
       </div>
@@ -1273,7 +1295,8 @@
         owned:state.owned,theme:state.theme,scores:state.scores,
         soundOn:state.soundOn,soundVolume:state.soundVolume,musicOn:state.musicOn,unlockSeen:state.unlockSeen,
         checkin:state.checkin,daily:state.daily,mistakes:state.mistakes,
-        playerName:state.playerName,playerId:state.playerId
+        playerName:state.playerName,playerId:state.playerId,
+        rankView:state.rankView,onlineStats:state.onlineStats
       }));
     }catch(e){}
   }
@@ -1337,6 +1360,17 @@
       state.playerId=(typeof data.playerId==='string'&&data.playerId)
         ?data.playerId
         :('P'+Math.random().toString(36).slice(2,8).toUpperCase());
+      state.rankView=['local','online','cloud'].indexOf(data.rankView)>=0?data.rankView:'local';
+      if(data.onlineStats&&typeof data.onlineStats==='object'){
+        const stats=data.onlineStats;
+        state.onlineStats={
+          games:Math.max(0,Math.floor(Number(stats.games)||0)),
+          wins:Math.max(0,Math.floor(Number(stats.wins)||0)),
+          best:Math.max(0,Math.floor(Number(stats.best)||0)),
+          total:Math.max(0,Math.floor(Number(stats.total)||0)),
+          recent:Array.isArray(stats.recent)?stats.recent.filter(row=>row&&typeof row.at==='number'&&typeof row.rank==='number').slice(0,10):[]
+        };
+      }
     }catch(e){}
   }
 
@@ -2977,9 +3011,70 @@
   }
 
   /* ===== 排行榜 ===== */
+  const cloudBoard={};
+  function rankNote(pid,name,score){
+    if(!pid) return;
+    const item=cloudBoard[pid]||(cloudBoard[pid]={name:'',score:0,seen:0});
+    if(name) item.name=name;
+    if((score||0)>(item.score||0)) item.score=score||0;
+    item.seen=Date.now();
+  }
+  function rankRate(){
+    const st=state.onlineStats||{games:0,wins:0};
+    if(!st.games) return 0;
+    return Math.round((st.wins||0)/st.games*100);
+  }
+  function recordOnlineGame(boardSource){
+    if(online.recorded) return;
+    const list=(boardSource&&boardSource.length?boardSource:onlinePlayerList()).slice();
+    const mine=list.findIndex(item=>item.pid===online.pid);
+    if(mine<0) return;
+    online.recorded=true;
+    if(!state.onlineStats) state.onlineStats={games:0,wins:0,best:0,total:0,recent:[]};
+    const st=state.onlineStats;
+    st.games=(st.games||0)+1;
+    if(mine===0) st.wins=(st.wins||0)+1;
+    st.best=Math.max(st.best||0,list[mine].score||0);
+    st.total=(st.total||0)+(list[mine].score||0);
+    if(!st.recent) st.recent=[];
+    st.recent.unshift({at:Date.now(),rank:mine+1,score:list[mine].score||0,total:list.length,
+      top:(list[0]&&list[0].name)||'',foes:list.filter((item,i)=>i!==mine).map(item=>item.name).slice(0,3)});
+    st.recent=st.recent.slice(0,10);
+    save();
+  }
   function initLeaderboard(){
     const list=$('leaderboardList');
     if(!list) return;
+    const view=state.rankView||'local';
+    document.querySelectorAll('.rank-tab').forEach(btn=>{
+      btn.classList.toggle('active',btn.dataset.rank===view);
+    });
+    if(view==='online'){
+      const st=state.onlineStats||{games:0,wins:0,best:0,total:0,recent:[]};
+      const stats='<div class="rank-stats">'+
+        '<div><b>'+(st.games||0)+'</b><span>'+onlineOtk('statGames')+'</span></div>'+
+        '<div><b>'+(st.wins||0)+'</b><span>'+onlineOtk('statWins')+'</span></div>'+
+        '<div><b>'+rankRate()+'%</b><span>'+onlineOtk('statRate')+'</span></div>'+
+        '<div><b>'+(st.best||0)+'</b><span>'+onlineOtk('statBest')+'</span></div></div>';
+      const rows=(st.recent||[]).slice(0,8).map(item=>{
+        const medal=['🥇','🥈','🥉'][item.rank-1]||(item.rank+'.');
+        const date=new Date(item.at);
+        const when=(date.getMonth()+1)+'/'+date.getDate()+' '+String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
+        return '<div class="rank-item"><span class="ri-left">'+medal+' '+onlineOtk('rankNo',{n:item.rank})+'</span>'+
+          '<span class="ri-mid">'+(item.foes&&item.foes.length?onlineOtk('vsWho')+' '+onlineEsc(item.foes.join(' / ')):onlineEsc(item.top||'—'))+'</span>'+
+          '<span class="ri-right">'+item.score+' · '+when+'</span></div>';
+      }).join('');
+      list.innerHTML=stats+(rows?'<p class="rank-sub">'+onlineOtk('recentTitle')+'</p>'+rows:'<p class="leader-hint">'+onlineOtk('noGames')+'</p>');
+      return;
+    }
+    if(view==='cloud'){
+      const board=Object.keys(cloudBoard).map(pid=>({pid:pid,name:cloudBoard[pid].name,score:cloudBoard[pid].score}))
+        .sort((a,b)=>b.score-a.score);
+      if(!board.length){ list.innerHTML='<p class="leader-hint">'+onlineOtk('cloudEmpty')+'</p>'; return; }
+      list.innerHTML='<p class="rank-sub">'+onlineOtk('cloudTotal')+'</p>'+board.slice(0,8).map((item,index)=>
+        '<div class="leader-row'+(item.pid===online.pid?' me':'')+'"><span>'+((['🥇','🥈','🥉'][index])||(index+1)+'.')+' '+onlineEsc(item.name||'—')+(item.pid===online.pid?' ('+onlineOtk('you')+')':'')+'</span><span>'+item.score+'</span></div>').join('');
+      return;
+    }
     list.innerHTML='';
     const row=document.createElement('div');
     row.className='leader-row';
@@ -2990,7 +3085,6 @@
     right.textContent=String(state.totalScore);
     row.append(left,right);
     list.appendChild(row);
-
     if(state.totalScore<40){
       const hint=document.createElement('p');
       hint.className='leader-hint';
@@ -3069,7 +3163,10 @@
       connecting:'连接中…',connected:'已连接',offline:'未连接',drop:'连接已断开，请退出房间后重连。',
       noLib:'联机组件加载失败，请检查网络后刷新页面。',codeBad:'房号是 5 位字母或数字。',
       waitingPlayers:'等待玩家加入…',host:'房主',you:'你',restart:'再来一局',waitHost:'等房主开下一局…',
-      startHint:'把房号发给朋友，人齐了点开始对战。',left:'已离开房间。',joined:'已加入，等待房主开始。'},
+      startHint:'把房号发给朋友，人齐了点开始对战。',left:'已离开房间。',joined:'已加入，等待房主开始。',
+      rankLocal:'本机',rankOnline:'联机',rankCloud:'在线',statGames:'场次',statWins:'胜场',statRate:'胜率',statBest:'最高单局',
+      recentTitle:'最近对局',noGames:'还没有联机战绩，去打一局吧。',cloudEmpty:'进一次联机房间，就会出现在这里。',
+      cloudTotal:'累计交锋榜',rankNo:'第 {n} 名',vsWho:'对手'},
     en:{nav:'Live Match',title:'Live multiplayer',sub:'Create a room and invite friends, or join with a room code. Same questions, same clock — fastest and most accurate wins.',
       nick:'Nickname',create:'Create room',createSub:'Generate a code and share it.',join:'Join room',joinSub:'Enter the 5-character room code.',joinBtn:'Join',
       codePh:'Code',code:'Room',copy:'Copy code',copied:'Code copied. Send it to your friend.',leave:'Leave',
@@ -3079,7 +3176,10 @@
       connecting:'Connecting…',connected:'Connected',offline:'Offline',drop:'Connection lost. Leave the room and retry.',
       noLib:'Multiplayer module failed to load. Check your network and reload.',codeBad:'Room code is 5 letters or digits.',
       waitingPlayers:'Waiting for players…',host:'Host',you:'You',restart:'Play again',waitHost:'Waiting for the host…',
-      startHint:'Share the code, then press start when everyone is in.',left:'Left the room.',joined:'Joined. Waiting for the host.'}
+      startHint:'Share the code, then press start when everyone is in.',left:'Left the room.',joined:'Joined. Waiting for the host.',
+      rankLocal:'Me',rankOnline:'Matches',rankCloud:'Live',statGames:'Matches',statWins:'Wins',statRate:'Win rate',statBest:'Best game',
+      recentTitle:'Recent matches',noGames:'No live matches yet. Go play one!',cloudEmpty:'Join a live room once to appear here.',
+      cloudTotal:'Head-to-head board',rankNo:'#{n}',vsWho:'vs'}
   };
   function onlineOtk(key,vars){
     const table=OT[state.lang]||OT.en;
@@ -3093,7 +3193,7 @@
   }
   const online={client:null,code:'',pid:'',name:'',isHost:false,phase:'idle',seq:0,total:8,type:'calc',level:'normal',
     ms:ONLINE_MS,players:{},q:null,left:0,deadline:0,tickId:null,answered:false,answeredSet:{},
-    hostTimer:null,nextTimer:null,pingId:null,watchId:null,rewarded:false,connected:false,hostPid:'',seen:{}};
+    hostTimer:null,nextTimer:null,pingId:null,watchId:null,rewarded:false,recorded:false,connected:false,hostPid:'',seen:{}};
 
   function onlineEsc(value){
     return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -3217,6 +3317,7 @@
     (list||[]).forEach(item=>{
       if(!item||!item.pid) return;
       map[item.pid]={pid:item.pid,name:item.name||'Player',score:item.score||0,correct:item.correct||0,ready:!!item.ready,host:!!item.host,last:item.last||''};
+      rankNote(item.pid,item.name,item.score||0);
       if(item.host) online.hostPid=item.pid;
     });
     online.players=map;
@@ -3331,7 +3432,7 @@
     online.type=$('onlineType').value;
     online.level=$('onlineLevel').value;
     Object.keys(online.players).forEach(pid=>{online.players[pid].score=0;online.players[pid].correct=0;});
-    online.seq=0; online.phase='play'; online.rewarded=false; online.answeredSet={};
+    online.seq=0; online.phase='play'; online.rewarded=false; online.recorded=false; online.answeredSet={};
     $('onlineResult').classList.add('hidden');
     onlinePublish({t:'start',total:online.total,type:online.type,level:online.level,list:onlinePlayerList()});
     onlineRenderPlayers();
@@ -3463,6 +3564,7 @@
     online.phase='end';
     onlineStopTick();
     const rowsSource=(board&&board.length?board:onlinePlayerList());
+    recordOnlineGame(rowsSource);
     const mineIndex=rowsSource.findIndex(item=>item.pid===online.pid);
     let reward=0;
     if(mineIndex>=0&&!online.rewarded){
@@ -3556,6 +3658,7 @@
         player.correct=msg.correct||0;
         player.last=msg.ok?'✅':'❌';
         onlineRenderPlayers();
+        rankNote(msg.pid,player.name,player.score);
       }
       if(msg.pid!==online.pid&&msg.ok) playSound('coin');
       if(online.isHost) onlineMarkAnswered(msg.seq,msg.pid);
@@ -3692,6 +3795,15 @@
           if(event.key==='Enter'){event.preventDefault();submitSingle(mode);}
         });
       });
+    const rankTabs=$('rankTabs');
+    if(rankTabs) rankTabs.addEventListener('click',event=>{
+      const btn=event.target.closest('.rank-tab');
+      if(!btn) return;
+      state.rankView=btn.dataset.rank;
+      save();
+      playSound('click');
+      initLeaderboard();
+    });
     $('createRoomBtn').addEventListener('click',onlineCreateRoom);
     $('joinRoomBtn').addEventListener('click',onlineJoinRoom);
     $('joinCode').addEventListener('keydown',event=>{
@@ -3726,6 +3838,8 @@
   /* ===== 初始化 ===== */
   function init(){
     load();
+    if(!state.rankView) state.rankView='local';
+    if(!state.onlineStats) state.onlineStats={games:0,wins:0,best:0,total:0,recent:[]};
     renderLanguageMenu();
     fillSelects();
     bind();
